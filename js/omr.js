@@ -176,12 +176,25 @@ const OMR = (() => {
     return out;
   }
 
+  // 옛 인쇄본은 손 사이에 글자(poco a poco cresc. 따위)가 지나가면 마디선을 그 자리만 끊어 놓는다.
+  // 위아래 오선에서 나온 선이 서로를 향해 뻗다가 글자 높이만큼만 비어 있고, 양 끝이 바깥 오선에서 딱 멈추면 끊긴 마디선으로 본다(음표 기둥은 머리가 붙어 있거나 오선 밖으로 나간다)
+  function severed(im, sys, g, k, th) {
+    const p = sys.st[k], q = sys.st[k + 1], d = sys.d, u = g.v.find(v => v.i == k), l = g.v.find(v => v.i == k + 1); if (!u || !l || u.L || u.R || l.L || l.R || g.x < sys.x0 + 1.6 * d) return false; // 단 맨 앞의 세로줄은 마디선이 아니다
+    if (u.up && !(k && sys.link?.[k - 1]) || l.dn && !(k + 2 < sys.st.length && sys.link?.[k + 1])) return false;
+    let best = 0; for (let x = Math.min(u.x, l.x) - 1; x <= Math.max(u.x, l.x) + 1; x++) {
+      const y0 = Math.round(p.at(x) + 4 * p.d + th + 1), y1 = Math.round(q.at(x) - 1), on = y => bar3(im, x, y); let a = 0, z = 0;
+      while (y0 + a < y1 && (on(y0 + a) || on(y0 + a + 1))) a++; while (y1 - z > y0 && (on(y1 - z) || on(y1 - z - 1))) z++;
+      const hole = y1 - y0 - a - z; if (hole > 4.2 * d || Math.min(a, z) < .3 * d || a + z < 1.1 * d) continue; best = Math.max(best, a + z);
+    }
+    return best > 0;
+  }
+
   // ── 7. 마디선 : 단에 속한 모든 오선이 같은 자리에서 "그렇다"고 할 때만 인정한다
   function barlines(im, sys, th) {
     const d = sys.d, all = []; sys.st.forEach((s, i) => s.v.forEach(v => all.push({ ...v, i }))); all.sort((p, q) => p.x - q.x);
     const grp = []; for (const v of all) { const g = grp.at(-1); if (g && v.x - g.x < .45 * d) { g.v.push(v); g.x = med(g.v.map(q => q.x)); } else grp.push({ x: v.x, v: [v] }); }
-    const n = sys.st.length, thru = (g, k) => sys.gap[k].some(x => x[0] - .4 * d < g.x && x[1] + .4 * d > g.x);
-    sys.link = sys.gap.map((_, k) => { const c = grp.filter(g => g.x > sys.x0 + 1.6 * d && g.v.some(v => v.i == k) && g.v.some(v => v.i == k + 1)); const t = c.filter(g => thru(g, k)); return t.length > 1 || t.length > 0 && (t.length >= c.length * .34 || t[0].x > sys.x1 - 2 * d); });
+    const n = sys.st.length, whole = (g, k) => sys.gap[k].some(x => x[0] - .4 * d < g.x && x[1] + .4 * d > g.x), thru = (g, k) => whole(g, k) || severed(im, sys, g, k, th);
+    const join = thru => sys.gap.map((_, k) => { const c = grp.filter(g => g.x > sys.x0 + 1.6 * d && g.v.some(v => v.i == k) && g.v.some(v => v.i == k + 1)); const t = c.filter(g => thru(g, k)); return t.length > 1 || t.length > 0 && (t.length >= c.length * .34 || t[0].x > sys.x1 - 2 * d); }); sys.link = join(whole); sys.link = join(thru);
     const ok = grp.filter(g => {
       const has = i => g.v.find(v => v.i == i);
       if (n == 1) { const v = has(0); return v && !v.up && !v.dn && !v.L && !v.R; }
@@ -192,6 +205,8 @@ const OMR = (() => {
         if (c.length > 1) { linked++; if (every && joined) { solid++; good += c.length; } }
         else if (every) { const v = has(c[0]); if (!v.up && !v.dn) good += v.L || v.R ? .5 : 1; }
       }
+      // 악기가 여럿이면 다른 악기의 마디선이 온전할 때 글자에 많이 가린 것도 믿는다
+      if (linked > 1 && solid && solid < linked && g.x > sys.x0 + 1.6 * d && sys.st.every((_, i) => { const v = has(i); return v && !v.L && !v.R; })) return true;
       return linked ? solid == linked && good >= n * .5 : good >= n * .75;
     });
     // 겹세로줄·도돌이표처럼 붙어 있는 선은 하나로

@@ -12,10 +12,11 @@ const APP = (() => {
 
   const askPw = again => UI.ask({ title: '비밀번호가 걸린 PDF입니다', text: again ? '비밀번호가 맞지 않습니다. 다시 넣어 주세요.' : '파일을 열 비밀번호를 넣어 주세요.', body: el('input', { type: 'password', id: 'pw', autocomplete: 'off' }), acts: [[null, '그만두기', 'ghost'], [() => $('pw').value, '열기']] });
 
-  async function pick(file) {
-    if (!file || busy) return; busy = true; stopped = false; const name = file.name.replace(/\.pdf$/i, '').normalize('NFC');
+  // again : 전에 읽은 책을 새 방법으로 다시 읽을 때 그 책
+  async function pick(file, again) {
+    if (!file || busy) return; busy = true; stopped = false; const name = again ? again.name : file.name.replace(/\.pdf$/i, '').normalize('NFC');
     try {
-      if (file.size > 1e9) throw Error('파일이 너무 큽니다(1GB 넘음). PDF를 몇 개로 나누어 불러와 주세요.'); file = await solid(file); const id = await STORE.key(file), was = await STORE.book(id).catch(() => null); if (was) { busy = false; return reopen(id); }
+      if (!again && file.size > 1e9) throw Error('파일이 너무 큽니다(1GB 넘음). PDF를 몇 개로 나누어 불러와 주세요.'); file = await solid(file); const id = again ? again.id : await STORE.key(file), was = again ? null : await STORE.book(id).catch(() => null); if (was) { busy = false; return reopen(id); }
       $('rdname').textContent = name; $('rdmsg').textContent = '악보를 여는 중입니다'; $('rdpage').replaceChildren(); $('rdbar').style.width = '0'; UI.show('reading'); WAKE.on(); let sys = 0, bars = 0; const cv = el('canvas');
       const r = await READ.run(file, name, {
         ask: askPw, stop: () => stopped, onPage: async ({ n, of, canvas, page }) => {
@@ -25,7 +26,7 @@ const APP = (() => {
       });
       if (stopped) throw new DOMException('멈춤', 'AbortError');
       if (!r.doc.sys.length) { await UI.ask({ title: '오선을 찾지 못했습니다', text: '이 PDF에서는 다섯 줄로 된 오선이 보이지 않습니다. 사진이 너무 흐리거나, 가사·코드만 있는 악보일 수 있습니다. 더 또렷한 PDF로 다시 해 보세요.', acts: [[1, '알겠습니다']] }); r.pdf.destroy(); return home(); }
-      const book = { id, name, doc: r.doc, set: {}, shots: r.shots, at: Date.now(), pages: r.doc.pages.length, measures: r.doc.pieces.reduce((s, p) => s + p.M.length, 0), thumb: await thumb(r.shots[r.doc.sys[0].p]) };
+      const book = { id, name, rv: READ.VER, doc: r.doc, set: again ? carry(again, r.doc) : {}, last: again?.last || 0, shots: r.shots, at: Date.now(), pages: r.doc.pages.length, measures: r.doc.pieces.reduce((s, p) => s + p.M.length, 0), thumb: await thumb(r.shots[r.doc.sys[0].p]) };
       try { await STORE.add(book, file); navigator.storage?.persist?.(); const kept = await STORE.file(id); if (kept?.size == file.size) r.pdf.swap(kept); } catch { UI.toast('저장 공간이 모자라 최근 악보에 남기지 못했습니다. 연주는 할 수 있습니다.', 4000); }
       if (pdf) pdf.destroy(); pdf = r.pdf; pdfId = id; enter(book); if (r.lost.length) UI.ask({ title: '읽지 못한 쪽이 있습니다', text: `${r.lost.join(', ')}쪽은 그림이 너무 크거나 상해서 건너뛰었습니다. 나머지는 그대로 쓸 수 있습니다.`, acts: [[1, '알겠습니다']] });
     } catch (e) { if (e.name == 'AbortError' || /destroy|Worker was/i.test(e.message || '')) return home(); console.error(e); await UI.ask({ title: '악보를 열지 못했습니다', text: plain(e), acts: [[1, '알겠습니다']] }); home(); } finally { busy = false; WAKE.off(); $('rdpage').querySelectorAll('canvas').forEach(c => c.width = c.height = 0); $('file').value = ''; }
@@ -39,7 +40,16 @@ const APP = (() => {
   // 드라이브 앱이 건네준 파일 가운데 중간부터 읽지 못하는 것은 통째로 받아 둔다
   const solid = async f => { try { for (const a of [f.size >> 1, Math.max(0, f.size - 16)]) await f.slice(a, a + 16).arrayBuffer(); return f; } catch { return new Blob([await f.arrayBuffer()]); } };
   const thumb = b => new Promise(r => { const im = new Image(), u = URL.createObjectURL(b); im.onload = () => { const c = el('canvas', { width: 156, height: 204 }); c.getContext('2d').drawImage(im, 0, 0, im.width, im.width * 204 / 156, 0, 0, 156, 204); URL.revokeObjectURL(u); r(c.toDataURL('image/jpeg', .7)); }; im.onerror = () => r(''); im.src = u; });
-  async function reopen(id) { const b = await STORE.book(id); if (!b) return shelf(); b.at = Date.now(); STORE.save(b).catch(() => { }); enter(b); }
+  // 다시 읽을 때 이어 쓸 설정 : 성부와 내가 정한 빠르기. 마디 자리는 달라졌을 수 있어 버린다
+  const carry = (old, doc) => Object.fromEntries(doc.pieces.map((p, i) => { const c = old.set?.[i], q = old.doc.pieces[i]; if (!c || q?.lanes.length != p.lanes.length) return [i, {}]; const mine = q.mark || c.bpm != 80; return [i, { sel: c.sel, ...(mine ? { unit: c.unit, bpm: c.bpm, mode: c.mode } : {}) }]; }));
+  async function reopen(id) {
+    const b = await STORE.book(id); if (!b) return shelf();
+    if ((b.rv || 1) < READ.VER) {
+      const y = await UI.ask({ title: '이 악보를 다시 읽을까요?', text: '마디선과 박자표를 더 정확하게 찾도록 고쳤습니다. 다시 읽으면 보여 줄 부분과 빠르기는 그대로이고, 골라 둔 마디와 직접 고친 마디는 처음으로 돌아갑니다.', acts: [[2, '그대로 열기', 'ghost'], [1, '다시 읽기']] }); if (!y) return;
+      if (y == 1) { const f = await STORE.file(id).catch(() => null); if (f) return pick(f, b); UI.toast('저장해 둔 PDF가 없어 전에 읽은 대로 엽니다.'); } b.rv = READ.VER;
+    }
+    b.at = Date.now(); STORE.save(b).catch(() => { }); enter(b);
+  }
   function enter(book) { drop(); urls = book.shots.map(s => URL.createObjectURL(s)); SETUP.open(book, urls); push('setup'); }
 
   async function start() {

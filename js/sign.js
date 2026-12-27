@@ -53,10 +53,12 @@ const SIGN = (() => {
     const all = sys.st.map(s => lumps(im, s, xa, xz, th)), d = sys.d; let best = null;
     for (const p of all[0]) {
       const w = (p.z - p.a + 1) / sys.st[0].d; if (w < .7 || w > 3.6) continue;
-      const same = all.map((L, i) => i ? L.find(q => Math.abs((q.a + q.z - p.a - p.z) / 2) < .7 * d && Math.abs(q.lo - p.lo) < .5 && Math.abs(q.hi - p.hi) < .5) : p); if (same.some(q => !q)) continue;
+      const by = q => Math.abs((q.a + q.z - p.a - p.z) / 2) < .7 * d, same = all.map((L, i) => i ? L.find(q => by(q) && Math.abs(q.lo - p.lo) < .5 && Math.abs(q.hi - p.hi) < .5) : p);
+      // 넷 가운데 하나까지는 위의 글자가 붙어 모양이 달라 보여도 된다. 그 자리에 무언가 있기는 해야 한다
+      const odd = same.filter(q => !q).length; if (odd > all.length >> 2 || same.some((q, i) => !q && !all[i].some(by))) continue;
       const vote = {}, one = (k, s) => (vote[k] ||= []).push(s);
       same.forEach((q, i) => {
-        const st = sys.st[i];
+        if (!q) return; const st = sys.st[i];
         if (q.lo > -.5 && q.hi < 4.6 && q.hi - q.lo > 3.4) { // 위아래 두 숫자
           const n = number(im, st, q.a, q.z, -.2, 1.93, th), m = number(im, st, q.a, q.z, 2.07, 4.2, th);
           if (n && m && OK.has(n.n + '/' + m.n)) one(n.n + '/' + m.n, Math.min(n.s, m.s));
@@ -65,7 +67,7 @@ const SIGN = (() => {
           const G = grid(im, st, q.a, q.z, .2, 3.9, th), r = G && digit(G); if (r && (r.n == 'C' || r.n == 'V')) one(r.n == 'C' ? 'C' : 'V', r.s);
         }
       });
-      for (const [k, v] of Object.entries(vote)) { const s = v.reduce((x, y) => x + y, 0) / same.length; if (s > (k.length == 1 ? .55 : .62) && (!best || s > best.s)) best = { k, s, x: p.a, z: p.z }; }
+      for (const [k, v] of Object.entries(vote)) { const s = v.reduce((x, y) => x + y, 0) / (same.length - odd); if (s > (k.length == 1 ? .55 : .62) && (!best || s > best.s)) best = { k, s, x: p.a, z: p.z }; }
     }
     if (!best) return null; const [n, m] = best.k == 'C' ? [4, 4] : best.k == 'V' ? [2, 2] : best.k.split('/').map(Number);
     return { num: n, den: m, s: best.s, sym: best.k.length == 1 ? best.k : '', x: best.x, z: best.z };
