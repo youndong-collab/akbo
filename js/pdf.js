@@ -4,7 +4,7 @@ const PDF = (() => {
   let lib = null;
   const base = new URL('lib/pdfjs/', document.baseURI).href;
   async function load() {
-    if (!lib) { const m = await import(base + 'pdf.min.js'); m.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js'; lib = m; }
+    if (!lib) { const m = await import(base + 'pdf.min.js?v=246b088f41'); m.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js?v=00b807c4e4'; lib = m; }
     return lib;
   }
   const SMALL = 4e6, PIECE = 1 << 18; // 이보다 큰 파일은 통째로 올리지 않고 필요한 곳만 조각내어 읽는다
