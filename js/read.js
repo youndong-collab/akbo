@@ -1,6 +1,7 @@
 // PDF 한 권을 처음부터 끝까지 읽어 악보 자료(doc)로 만든다. 모든 일은 이 기기 안에서만 한다.
 'use strict';
 const READ = (() => {
+  const tune = { few: 24, heavy: 4e7, big: 1e6 }; // few쪽이나 heavy바이트를 읽을 때마다 PDF를 새로 열어 메모리를 비운다. big : 한 쪽이 이보다 크면(바이트) 무거운 스캔으로 본다
   const pause = () => new Promise(r => setTimeout(r));
   const grab = (cv) => OMR.binarize(cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height);
 
@@ -23,9 +24,9 @@ const READ = (() => {
     seen.h = h; for (const s of sys) if (more || s.head - s.x0 < (h - 1) * s.d) s.head = s.x0 + h * s.d;
   }
 
-  async function page(pdf, n, cv, seen = []) {
+  async function page(pdf, n, cv, seen = [], cv2 = null) {
     const pg = await pdf.getPage(n); await PDF.draw(pg, OMR.W, 0, cv); let im = grab(cv); const angle = OMR.skew(im);
-    if (angle) { await PDF.draw(pg, OMR.W, angle, cv); im = grab(cv); }
+    if (angle && !(cv2 && pdf.size / pdf.numPages > tune.big)) { await PDF.draw(pg, OMR.W, angle, cv); im = grab(cv); } else if (angle) { PDF.turn(cv, cv2, angle); cv.getContext('2d').drawImage(cv2, 0, 0); im = grab(cv); }
     await pause(); const r = OMR.analyze(im); let words = []; try { words = await PDF.words(pg, OMR.W, angle); } catch { }
     heads(im, r.sys, r.th, seen);
     const info = MARKS.attach(words, r.sys, im);
@@ -44,18 +45,24 @@ const READ = (() => {
   }
 
   // onPage({n, of, canvas, sys}) : 한 쪽이 끝날 때마다 부른다
-  async function run(bytes, name, { ask, onPage, stop } = {}) {
-    const pdf = await PDF.open(bytes, ask), pages = [], shots = [], seen = []; const cv = document.createElement('canvas');
-    for (let n = 1; n <= pdf.numPages; n++) {
-      if (stop?.()) throw new DOMException('멈춤', 'AbortError');
-      const p = await page(pdf, n, cv, seen); pages.push(p);
-      const k = document.createElement('canvas'); k.width = 1000; k.height = Math.round(cv.height * 1000 / cv.width); k.getContext('2d').drawImage(cv, 0, 0, k.width, k.height);
-      shots.push(await new Promise(r => k.toBlob(r, 'image/jpeg', .72))); if (onPage) await onPage({ n, of: pdf.numPages, canvas: k, page: p }); k.width = k.height = 0; await pause();
-    }
-    cv.width = cv.height = 0;
+  async function run(file, name, { ask, onPage, stop } = {}) {
+    // 그림판은 셋만 만들어 끝까지 돌려 쓴다. 쪽마다 새로 만들면 아이폰에서 70쪽쯤에 한도를 넘는다
+    const pdf = await PDF.open(file, ask), of = pdf.numPages, pages = [], shots = [], seen = [], lost = [], [cv, cv2, k] = [0, 0, 0].map(() => document.createElement('canvas')); let since = 0, why = null;
+    try {
+      for (let n = 1; n <= of; n++) {
+        const halt = () => { if (stop?.()) throw new DOMException('멈춤', 'AbortError'); }; halt(); let p = null;
+        if (since >= tune.few || pdf.eaten > tune.heavy) { since = 0; await pdf.fresh(); }
+        // 한 쪽이 안 되면 PDF를 새로 열어 한 번 더 해 보고, 그래도 안 되면 그 쪽만 비워 두고 나아간다
+        for (let t = 0; t < 2 && !p; t++) { let bell; try { p = await Promise.race([pdf.guard(page(pdf, n, cv, seen, cv2)), new Promise((_, no) => bell = setTimeout(() => no(Error('시간이 너무 오래 걸립니다')), 90000))]); } catch (e) { halt(); why = pdf.fault || e; console.warn(n + '쪽', why); if (pdf.fault) throw why; since = 0; await pdf.fresh(); } finally { clearTimeout(bell); } }
+        since++; if (!p) { lost.push(n); cv.width = OMR.W; cv.height = Math.round(OMR.W * 1.414); const c = cv.getContext('2d'); if (!c) throw why; c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); p = { w: cv.width, h: cv.height, angle: 0, paper: 255, title: '', d: pages.at(-1)?.d || 16, sys: [] }; }
+        pages.push(p); k.width = 1000; k.height = Math.round(cv.height * 1000 / cv.width); k.getContext('2d').drawImage(cv, 0, 0, k.width, k.height);
+        shots.push(await new Promise((r, no) => k.toBlob(b => b ? r(b) : no(Error('쪽 그림을 만들지 못했습니다')), 'image/jpeg', .72))); if (onPage) await onPage({ n, of, canvas: k, page: p }); await pause();
+      }
+      if (lost.length == of) throw why;
+    } catch (e) { pdf.destroy(); throw e; } finally { for (const c of [cv, cv2, k]) c.width = c.height = 0; }
     // 첫 단의 첫 마디에 붙은 박자·빠르기는 곡의 것이므로 마디에서는 뗀다
     const doc = SCORE.assemble(pages, name); for (const p of doc.pieces) { const m = p.M[0]?.m; if (m) { delete m.time; delete m.tempo; } } SCORE.regroup(doc);
-    return { doc, shots, pdf };
+    return { doc, shots, pdf, lost };
   }
-  return { run, page };
+  return { run, page, tune };
 })();

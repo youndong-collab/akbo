@@ -15,27 +15,35 @@ const APP = (() => {
   async function pick(file) {
     if (!file || busy) return; busy = true; stopped = false; const name = file.name.replace(/\.pdf$/i, '').normalize('NFC');
     try {
-      if (file.size > 150e6) throw Error('파일이 너무 큽니다(150MB 넘음).'); const bytes = await file.arrayBuffer(), id = await STORE.key(bytes.slice(0)); const was = await STORE.book(id).catch(() => null); if (was) { busy = false; return reopen(id); }
-      $('rdname').textContent = name; $('rdmsg').textContent = '악보를 여는 중입니다'; $('rdpage').replaceChildren(); $('rdbar').style.width = '0'; UI.show('reading'); let sys = 0, bars = 0;
-      const r = await READ.run(new Uint8Array(bytes), name, {
+      if (file.size > 1e9) throw Error('파일이 너무 큽니다(1GB 넘음). PDF를 몇 개로 나누어 불러와 주세요.'); file = await solid(file); const id = await STORE.key(file), was = await STORE.book(id).catch(() => null); if (was) { busy = false; return reopen(id); }
+      $('rdname').textContent = name; $('rdmsg').textContent = '악보를 여는 중입니다'; $('rdpage').replaceChildren(); $('rdbar').style.width = '0'; UI.show('reading'); WAKE.on(); let sys = 0, bars = 0; const cv = el('canvas');
+      const r = await READ.run(file, name, {
         ask: askPw, stop: () => stopped, onPage: async ({ n, of, canvas, page }) => {
-          sys += page.sys.length; bars += page.sys.reduce((s, q) => s + q.ms.length, 0); const cv = el('canvas', { width: canvas.width, height: canvas.height }); cv.getContext('2d').drawImage(canvas, 0, 0); const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', `0 0 ${page.w} ${page.h}`);
-          svg.innerHTML = page.sys.map(s => s.ms.map((m, k) => `<rect x="${m.a}" y="${OMR.topAt(s.st[0], m.a)}" width="${m.z - m.a - 5}" height="${OMR.topAt(s.st.at(-1), m.a) + 4 * s.d - OMR.topAt(s.st[0], m.a)}" fill="#ffe03d" fill-opacity="${k % 2 ? .3 : .6}"/>`).join('')).join(''); svg.style.mixBlendMode = 'multiply'; $('rdpage').replaceChildren(cv, svg); $('rdbar').style.width = n / of * 100 + '%'; $('rdmsg').textContent = `${of}쪽 가운데 ${n}쪽 · 마디 ${bars}개를 찾았습니다`; await new Promise(r => setTimeout(r, of > 6 ? 30 : 160));
+          sys += page.sys.length; bars += page.sys.reduce((s, q) => s + q.ms.length, 0); cv.width = canvas.width; cv.height = canvas.height; cv.getContext('2d').drawImage(canvas, 0, 0); const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', `0 0 ${page.w} ${page.h}`);
+          svg.innerHTML = page.sys.map(s => s.ms.map((m, k) => `<rect x="${m.a}" y="${OMR.topAt(s.st[0], m.a)}" width="${m.z - m.a - 5}" height="${OMR.topAt(s.st.at(-1), m.a) + 4 * s.d - OMR.topAt(s.st[0], m.a)}" fill="#ffe03d" fill-opacity="${k % 2 ? .3 : .6}"/>`).join('')).join(''); svg.style.mixBlendMode = 'multiply'; if (cv.isConnected) cv.nextSibling.replaceWith(svg); else $('rdpage').replaceChildren(cv, svg); $('rdbar').style.width = n / of * 100 + '%'; $('rdmsg').textContent = `${of}쪽 가운데 ${n}쪽 · 마디 ${bars}개를 찾았습니다`; await new Promise(r => setTimeout(r, of > 6 ? 30 : 160));
         }
       });
       if (stopped) throw new DOMException('멈춤', 'AbortError');
       if (!r.doc.sys.length) { await UI.ask({ title: '오선을 찾지 못했습니다', text: '이 PDF에서는 다섯 줄로 된 오선이 보이지 않습니다. 사진이 너무 흐리거나, 가사·코드만 있는 악보일 수 있습니다. 더 또렷한 PDF로 다시 해 보세요.', acts: [[1, '알겠습니다']] }); r.pdf.destroy(); return home(); }
       const book = { id, name, doc: r.doc, set: {}, shots: r.shots, at: Date.now(), pages: r.doc.pages.length, measures: r.doc.pieces.reduce((s, p) => s + p.M.length, 0), thumb: await thumb(r.shots[r.doc.sys[0].p]) };
-      try { await STORE.add(book, bytes); navigator.storage?.persist?.(); } catch { UI.toast('저장 공간이 모자라 최근 악보에 남기지 못했습니다. 연주는 할 수 있습니다.', 4000); }
-      if (pdf) pdf.destroy(); pdf = r.pdf; pdfId = id; enter(book);
-    } catch (e) { if (e.name == 'AbortError' || /destroy|Worker was/i.test(e.message || '')) return home(); console.error(e); await UI.ask({ title: '악보를 열지 못했습니다', text: e.name == 'InvalidPDFException' ? 'PDF 파일이 아니거나 파일이 상했습니다.' : e.message || String(e), acts: [[1, '알겠습니다']] }); home(); } finally { busy = false; $('file').value = ''; }
+      try { await STORE.add(book, file); navigator.storage?.persist?.(); const kept = await STORE.file(id); if (kept?.size == file.size) r.pdf.swap(kept); } catch { UI.toast('저장 공간이 모자라 최근 악보에 남기지 못했습니다. 연주는 할 수 있습니다.', 4000); }
+      if (pdf) pdf.destroy(); pdf = r.pdf; pdfId = id; enter(book); if (r.lost.length) UI.ask({ title: '읽지 못한 쪽이 있습니다', text: `${r.lost.join(', ')}쪽은 그림이 너무 크거나 상해서 건너뛰었습니다. 나머지는 그대로 쓸 수 있습니다.`, acts: [[1, '알겠습니다']] });
+    } catch (e) { if (e.name == 'AbortError' || /destroy|Worker was/i.test(e.message || '')) return home(); console.error(e); await UI.ask({ title: '악보를 열지 못했습니다', text: plain(e), acts: [[1, '알겠습니다']] }); home(); } finally { busy = false; WAKE.off(); $('rdpage').querySelectorAll('canvas').forEach(c => c.width = c.height = 0); $('file').value = ''; }
   }
+  // 오류를 읽을 수 있는 말로 바꾼다
+  function plain(e) {
+    const t = e?.message || String(e); if (e?.name == 'InvalidPDFException') return 'PDF 파일이 아니거나 파일이 상했습니다.'; if (/[가-힣]/.test(t)) return t;
+    if (/NotReadable|NotFound/.test(e?.name)) return '파일을 끝까지 읽지 못했습니다. 아이클라우드나 드라이브에서 기기로 내려받은 뒤 다시 골라 주세요.';
+    if (e?.name == 'RangeError' || /memory|alloc|null|canvas/i.test(t)) return `이 기기의 메모리가 모자랍니다. 다른 앱과 탭을 닫고 다시 해 보거나, PDF를 나누어 불러와 주세요. (${t})`; return `알 수 없는 문제가 생겼습니다. (${t})`;
+  }
+  // 드라이브 앱이 건네준 파일 가운데 중간부터 읽지 못하는 것은 통째로 받아 둔다
+  const solid = async f => { try { for (const a of [f.size >> 1, Math.max(0, f.size - 16)]) await f.slice(a, a + 16).arrayBuffer(); return f; } catch { return new Blob([await f.arrayBuffer()]); } };
   const thumb = b => new Promise(r => { const im = new Image(), u = URL.createObjectURL(b); im.onload = () => { const c = el('canvas', { width: 156, height: 204 }); c.getContext('2d').drawImage(im, 0, 0, im.width, im.width * 204 / 156, 0, 0, 156, 204); URL.revokeObjectURL(u); r(c.toDataURL('image/jpeg', .7)); }; im.onerror = () => r(''); im.src = u; });
   async function reopen(id) { const b = await STORE.book(id); if (!b) return shelf(); b.at = Date.now(); STORE.save(b).catch(() => { }); enter(b); }
   function enter(book) { drop(); urls = book.shots.map(s => URL.createObjectURL(s)); SETUP.open(book, urls); push('setup'); }
 
   async function start() {
-    Engine.wake(); WAKE.on(); const b = SETUP.book; $('start').disabled = true; try { if (!pdf || pdfId != b.id) { if (pdf) pdf.destroy(); pdf = null; const f = await STORE.file(b.id); if (!f) throw Error('저장해 둔 PDF가 없습니다. 악보를 다시 불러와 주세요.'); pdf = await PDF.open(new Uint8Array(f), askPw); pdfId = b.id; } push('play'); await PLAY.open(pdf); } catch (e) { console.error(e); if (PLAY.live || document.body.dataset.view == 'play') { PLAY.close(); UI.show('setup'); } WAKE.off(); UI.toast(e.message || String(e), 4000); } finally { $('start').disabled = false; }
+    Engine.wake(); WAKE.on(); const b = SETUP.book; $('start').disabled = true; try { if (!pdf || pdfId != b.id) { if (pdf) pdf.destroy(); pdf = null; const f = await STORE.file(b.id); if (!f) throw Error('저장해 둔 PDF가 없습니다. 악보를 다시 불러와 주세요.'); pdf = await PDF.open(f, askPw); pdfId = b.id; } push('play'); await PLAY.open(pdf); } catch (e) { console.error(e); if (PLAY.live || document.body.dataset.view == 'play') { PLAY.close(); UI.show('setup'); } WAKE.off(); UI.toast(plain(e), 4000); } finally { $('start').disabled = false; }
   }
   function home() { UI.show('home'); shelf(); if (history.state?.v) history.replaceState({ v: 'home' }, ''); }
   // 휴대폰의 뒤로 가기로도 한 화면씩 돌아온다

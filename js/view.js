@@ -10,7 +10,8 @@ const VIEW = (() => {
     get(p, width) {
       const key = p + '@' + width, was = this.has.get(key); if (was) { this.has.delete(key); this.has.set(key, was); return was; }
       const job = this.line.then(async () => {
-        if (this.off) throw new DOMException('닫힘', 'AbortError'); const info = this.doc.pages[p], pg = await this.pdf.getPage(p + 1), cv = await PDF.draw(pg, width, info.angle); pg.cleanup();
+        if (this.off) throw new DOMException('닫힘', 'AbortError'); const info = this.doc.pages[p], go = async () => { const pg = await this.pdf.getPage(p + 1), cv = await PDF.draw(pg, width, info.angle); pg.cleanup(); return cv; }; let cv;
+        try { cv = await this.pdf.guard(go()); } catch (e) { if (this.off) throw e; console.warn(e); await this.pdf.fresh(); cv = await this.pdf.guard(go()); } // 한 번은 PDF를 새로 열어 다시 해 본다
         if (info.paper < 246) { // 누런 스캔 종이를 희게
           const c = cv.getContext('2d'), d = c.getImageData(0, 0, cv.width, cv.height), a = d.data, w = Math.max(120, info.paper * .93), t = new Uint8ClampedArray(256); for (let i = 0; i < 256; i++) t[i] = Math.max(0, (i - 25) * 255 / (w - 25)); for (let i = 0; i < a.length; i += 4) { a[i] = t[a[i]]; a[i + 1] = t[a[i + 1]]; a[i + 2] = t[a[i + 2]]; } c.putImageData(d, 0, 0);
         } return cv;
