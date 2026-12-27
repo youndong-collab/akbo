@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>악보넘김</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="PDF 악보를 골라 빠르기에 맞춰 자동으로 넘겨 주는 피아노 연주 도우미">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="악보넘김">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css?v=d2dfcd67da">
+</head>
+<body data-view="home" data-ver="akbo-d2b6290753">
+
+<main id="home" class="view">
+  <header class="hero">
+    <div class="demo" aria-hidden="true">
+      <svg viewBox="0 0 640 150" preserveAspectRatio="xMidYMid meet">
+        <rect class="mk" x="20" y="22" width="150" height="106"/>
+        <g stroke="#14171c" stroke-width="1.6"><path d="M20 45h600M20 60h600M20 75h600M20 90h600M20 105h600"/><path d="M20.8 45v60M170 45v60M320 45v60M470 45v60" stroke-width="2"/><path d="M612 45v60" stroke-width="2"/><path d="M618 45v60" stroke-width="5"/></g>
+        <g fill="#14171c"><path d="M57 97V48M95 90V41M133 82V33M207 75V26M245 82V33M283 90V41M357 67V18M432 75V26M507 82V33M545 90V41M583 97V48" stroke="#14171c" stroke-width="2.2"/>
+        <g id="dn"><ellipse cx="49.500" cy="97.500" rx="8.600" ry="6.300" transform="rotate(-20 49.500 97.500)"/><ellipse cx="87.500" cy="90" rx="8.600" ry="6.300" transform="rotate(-20 87.500 90)"/><ellipse cx="125.500" cy="82.500" rx="8.600" ry="6.300" transform="rotate(-20 125.500 82.500)"/><ellipse cx="199.500" cy="75" rx="8.600" ry="6.300" transform="rotate(-20 199.500 75)"/><ellipse cx="237.500" cy="82.500" rx="8.600" ry="6.300" transform="rotate(-20 237.500 82.500)"/><ellipse cx="275.500" cy="90" rx="8.600" ry="6.300" transform="rotate(-20 275.500 90)"/><ellipse cx="349.500" cy="67.500" rx="8.600" ry="6.300" transform="rotate(-20 349.500 67.500)"/><ellipse cx="424.500" cy="75" rx="8.600" ry="6.300" transform="rotate(-20 424.500 75)"/><ellipse cx="499.500" cy="82.500" rx="8.600" ry="6.300" transform="rotate(-20 499.500 82.500)"/><ellipse cx="537.500" cy="90" rx="8.600" ry="6.300" transform="rotate(-20 537.500 90)"/><ellipse cx="575.500" cy="97.500" rx="8.600" ry="6.300" transform="rotate(-20 575.500 97.500)"/></g></g>
+      </svg>
+    </div>
+    <h1>악보넘김</h1>
+    <p>PDF 악보를 고르면 빠르기에 맞춰 저절로 넘어갑니다.</p>
+    <label class="btn big" id="pick"><input type="file" id="file" accept="application/pdf,.pdf"><span>PDF 악보 불러오기</span></label>
+    <p class="hint" id="pickhint"></p>
+  </header>
+  <section id="shelf" hidden><h2>최근 악보</h2><ul id="books"></ul></section>
+  <footer><p>악보는 이 기기 안에서만 읽고 저장합니다. 어디로도 보내지 않습니다.</p><button class="link" id="install" hidden>홈 화면에 앱으로 추가하는 방법</button></footer>
+</main>
+
+<main id="reading" class="view">
+  <div class="rd"><p class="rdname" id="rdname"></p><div class="rdpage" id="rdpage"></div><p class="rdmsg" id="rdmsg" role="status"></p><div class="bar"><i id="rdbar"></i></div><button class="btn ghost" id="rdstop">그만두기</button></div>
+</main>
+
+<main id="setup" class="view">
+  <header class="top"><button class="ic" id="back" aria-label="처음 화면으로"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h1 id="title"></h1></header>
+  <div class="cols">
+    <section class="look" aria-label="악보 미리 보기">
+      <div class="movs" id="movs" hidden></div>
+      <div class="lookhead"><p id="lookmsg"></p><button class="link" id="fix">마디 고치기</button></div>
+      <div class="sheets" id="sheets"></div>
+      <p class="pageno" id="pageno"></p>
+    </section>
+    <div class="opts">
+      <section><h2>보여 줄 부분</h2><div class="chips" id="presets"></div><div class="lanes" id="lanes"></div></section>
+      <section><h2>마디</h2>
+        <div class="range"><button class="field" id="ffrom"><small>처음 마디</small><b></b></button><span>부터</span><button class="field" id="fto"><small>끝 마디</small><b></b></button><span>까지</span></div>
+        <div class="rangebtn"><div class="step" id="stfrom"><button aria-label="처음 마디 앞으로">−</button><button aria-label="처음 마디 뒤로">+</button></div><button class="chip" id="whole">처음부터 끝까지</button><div class="step" id="stto"><button aria-label="끝 마디 앞으로">−</button><button aria-label="끝 마디 뒤로">+</button></div></div>
+      </section>
+      <section><h2>빠르기</h2>
+        <div class="tempos" role="radiogroup" aria-label="빠르기 고르기"><button class="tcard" id="tscore" role="radio"><small>악보에 적힌 빠르기</small><b></b><em></em></button><button class="tcard" id="tmine" role="radio"><small>내가 정한 빠르기</small><b></b><em></em></button></div>
+        <div class="crop" id="crop" hidden><canvas></canvas></div>
+        <div id="mine"><div class="speed"><div class="step"><button id="bm" aria-label="느리게">−</button><button id="bp" aria-label="빠르게">+</button></div><input type="range" id="bpm" min="20" max="240" aria-label="1분에 몇 박"><button class="chip" id="tap">박자 두드리기</button></div></div>
+        <div class="two"><label>한 박으로 세는 음표<span class="units" id="units" role="radiogroup"></span></label><label>박자표<select id="time"></select></label></div>
+        <p class="warn" id="timewarn" hidden></p>
+        <div class="two" id="pickrow" hidden><label>첫 마디(여린내기)의 박 수<span class="step num" id="pickup"><button aria-label="줄이기">−</button><b></b><button aria-label="늘리기">+</button></span></label></div>
+      </section>
+      <section><h2>연주할 때</h2>
+        <div class="rowopt"><span>시작 전에 세어 주기</span><div class="seg" id="ocount"></div></div>
+        <div class="rowopt"><span>메트로놈 소리</span><div class="seg" id="ometro"></div></div>
+        <div class="rowopt" id="reprow"><span>도돌이표대로 되풀이</span><div class="seg" id="orep"></div></div>
+        <div class="rowopt"><span>끝나면 처음부터 다시</span><div class="seg" id="oloop"></div></div>
+        <div class="rowopt tall"><span>넘기는 방식</span><div class="modes" id="omode"></div></div>
+      </section>
+    </div>
+  </div>
+  <div class="go"><p id="sum"></p><button class="btn big" id="start">연주 시작</button></div>
+</main>
+
+<main id="play" class="view">
+  <div class="hud"><button class="ic" id="quit" aria-label="연주 끝내기"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button><p id="where"></p><div class="dots" id="dots" aria-hidden="true"></div><p id="remain"></p><button class="ic" id="more" aria-label="보기 설정"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button></div>
+  <div class="prog"><i id="prog"></i></div>
+  <div id="stage"></div>
+  <div class="cnt" id="cnt" hidden></div>
+  <div class="panel" id="panel" hidden>
+    <div class="rowopt"><span>악보 크기</span><div class="step"><button id="zm" aria-label="작게">−</button><button id="z0">자동</button><button id="zp" aria-label="크게">+</button></div></div>
+    <div class="rowopt"><span>메트로놈 소리</span><div class="seg" id="pmetro"></div></div>
+    <div class="rowopt tall"><span>넘기는 방식</span><div class="modes" id="pmode"></div></div>
+    <div class="rowopt"><span>화면 꺼짐 방지</span><b id="awake" role="status"></b></div>
+    <p class="warn" id="awakehint" hidden>이 기기에서는 막지 못했습니다. 기기 설정에서 화면 자동 꺼짐(자동 잠금) 시간을 길게 늘려 주세요.</p>
+  </div>
+  <div class="deck" id="deck"><button class="ic" id="prev" aria-label="앞줄로"><svg viewBox="0 0 24 24"><path d="M18 6l-8 6 8 6zM6 6v12" /></svg></button><button class="playb" id="toggle" aria-label="시작"><svg viewBox="0 0 24 24"><path class="p1" d="M8 5l11 7-11 7z"/><path class="p2" d="M7 5h3.500v14H7zM13.500 5H17v14h-3.500z"/></svg></button><button class="ic" id="next" aria-label="다음 줄로"><svg viewBox="0 0 24 24"><path d="M6 6l8 6-8 6zM18 6v12"/></svg></button><div class="spd"><button id="sm" aria-label="느리게">−</button><p id="snow"></p><button id="sp" aria-label="빠르게">+</button></div></div>
+</main>
+
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="js/omr.js?v=ee27171b8a"></script>
+<script src="js/pdf.js?v=7ac19680a3"></script>
+<script src="js/sign.js?v=dae2fa9f07"></script>
+<script src="js/digits.js?v=025c0dc672"></script>
+<script src="js/marks.js?v=eceac10dcb"></script>
+<script src="js/score.js?v=4da114a25d"></script>
+<script src="js/read.js?v=83513cf638"></script>
+<script src="js/store.js?v=20d59ae414"></script>
+<script src="js/view.js?v=5d833a2279"></script>
+<script src="js/engine.js?v=e27984f7a2"></script>
+<script src="js/ui.js?v=02aaac624d"></script>
+<script src="js/silence.js?v=60788daa9c"></script>
+<script src="js/wake.js?v=796232ce22"></script>
+<script src="js/setup.js?v=f04ac1e5b1"></script>
+<script src="js/fix.js?v=644b458758"></script>
+<script src="js/play.js?v=a810f51ed8"></script>
+<script src="js/app.js?v=28f951de6d"></script>
+</body>
+</html>
