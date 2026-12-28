@@ -1,7 +1,7 @@
 // PDF 한 권을 처음부터 끝까지 읽어 악보 자료(doc)로 만든다. 모든 일은 이 기기 안에서만 한다.
 'use strict';
 const READ = (() => {
-  const VER = 4; // 읽는 방법이 눈에 띄게 좋아지면 하나 올린다. 전에 읽어 둔 악보를 열 때 다시 읽을지 묻는다
+  const VER = 5; // 읽는 방법이 눈에 띄게 좋아지면 하나 올린다. 전에 읽어 둔 악보를 열 때 다시 읽을지 묻는다
   const tune = { few: 24, heavy: 4e7, big: 1e6 }; // few쪽이나 heavy바이트를 읽을 때마다 PDF를 새로 열어 메모리를 비운다. big : 한 쪽이 이보다 크면(바이트) 무거운 스캔으로 본다
   const pause = () => new Promise(r => setTimeout(r));
   const grab = (cv) => OMR.binarize(cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height);

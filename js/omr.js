@@ -264,6 +264,20 @@ const OMR = (() => {
     return { X, a, z, T, low, high, over, yes: over || (low || high) && !full && z - a > .6 * (T.end - T.t), doubt: !over && full && (low || high) };
   }
 
+  // 아르페지오 물결선인가(파반느 28마디에서 마디선으로 잘못 보아 음자리표만 있는 빈 마디가 생겼다). 마디선은 곧고, 물결선은 위에서 아래까지 내내 한 칸 남짓마다 양옆으로 출렁인다.
+  // 오선 i의 윗줄부터 j의 아랫줄까지를 셋으로 나누어 왼쪽 끝과 오른쪽 끝이 되돌아서는 횟수를 한 칸마다 몇 번인지로 바꾸고, 셋 가운데 중간 값을 돌려준다
+  // (한쪽 끝만 거친 인쇄 흠집은 두 끝 가운데 작은 쪽을 보아, 글자나 음자리표에 한 곳만 가린 마디선은 중간 값을 보아 거른다)
+  function waves(im, sys, x, i, j, th) {
+    const { w, b } = im, d = sys.d, X0 = Math.round(x), V = sys.st.slice(i, j + 1).map(s => s.at(X0)), t = V[0], e = V.at(-1) + 4 * d, far = Math.round(.8 * d), hop = Math.round(.35 * d) + 1, step = Math.max(1.5, .12 * d), P = [0, 1, 2].map(() => ({ n: [0, 0], rows: 0 })), s = [];
+    const line = y => V.some(v => { const k = Math.round((y - v) / d); return k >= 0 && k <= 4 && Math.abs(y - v - k * d) <= th * .5 + 1; }), run = (y, X, dir) => { let last = X; for (let q = X + dir; Math.abs(q - X) <= far && Math.abs(q - last) <= hop && q > 0 && q < w; q += dir) if (b[y * w + q]) last = q; return last; }; // hop : 겹세로줄은 한 줄로 본다
+    for (let y = Math.round(t); y <= e; y++) {
+      if (line(y)) continue; let X = -1; for (let o = 0; o <= .4 * d && X < 0; o++) for (const q of [X0 + o, X0 - o]) if (q > 0 && q < w && b[y * w + q]) { X = q; break; } if (X < 0) continue;
+      const a = run(y, X, -1), z = run(y, X, 1), p = P[Math.min(2, Math.floor((y - t) / (e - t) * 3))]; if (z - a > .8 * d) continue; p.rows++;
+      [a, z].forEach((v, k) => { const q = s[k] ||= { lo: v, hi: v, dir: 0 }; if (v > q.hi) q.hi = v; if (v < q.lo) q.lo = v; if (q.dir <= 0 && v - q.lo >= step) { if (q.dir) p.n[k]++; q.dir = 1; q.hi = v; } else if (q.dir >= 0 && q.hi - v >= step) { if (q.dir) p.n[k]++; q.dir = -1; q.lo = v; } });
+    }
+    return med(P.map(p => p.rows > .8 * d ? Math.min(...p.n) / (p.rows / d) : 0));
+  }
+
   // ── 7. 마디선 : 단에 속한 모든 오선이 같은 자리에서 "그렇다"고 할 때만 인정한다
   function barlines(im, sys, th) {
     const d = sys.d, all = []; sys.st.forEach((s, i) => s.v.forEach(v => all.push({ ...v, i }))); all.sort((p, q) => p.x - q.x);
@@ -281,7 +295,7 @@ const OMR = (() => {
         const every = c.every(has), joined = c.slice(1).every(i => thru(g, i - 1));
         if (c.length > 1) {
           linked++; const a = has(c[0]), z = has(c.at(-1)), pure = every && c.slice(1).every(i => whole(g, i - 1)) && !a.up && !z.dn && c.some(i => !has(i).L && !has(i).R), part = !pure && c.slice(1).every(i => has(i - 1) && has(i) && thru(g, i - 1) || mended(im, sys, g, i - 1, th, i - 1 == c[0], i == c.at(-1)));
-          if (pure || part || every && joined) { const S = c.slice(1).map(i => stem(im, sys, g, i - 1, th)); if (S.some(q => q.yes)) continue; if (S.some(q => q.doubt)) doubt++; }
+          if (pure || part || every && joined) { const S = c.slice(1).map(i => stem(im, sys, g, i - 1, th)); if (S.some(q => q.yes) || c.slice(1).some(i => waves(im, sys, g.x, i - 1, i, th) > .9)) continue; if (S.some(q => q.doubt)) doubt++; }
           if (every && joined) { solid++; good += c.length; }
           // sure : 묶음의 맨 위에서 맨 아래까지 흠 없이 이어지고 양 끝에서 딱 멈춘 선 / patch : 군데군데 가렸지만 마디선인 것 / some : 흔적이라도 있는 묶음
           if (pure) sure++; else if (part) patch++;
@@ -341,6 +355,12 @@ const OMR = (() => {
       if (v) { gap = 0; seen++; } else { gap++; if (seen > 1.6 * d && x - x0 > 2.4 * d && gap >= .75 * d) return x - gap + 1; }
     }
     return 0;
+  }
+
+  // 음자리표와 조표만 있고 그 뒤에 아무것도 없는 좁은 첫 마디는 없다 : 그 끝의 선은 무엇이든 마디선이 아니다(도돌이 시작줄은 남긴다)
+  function hollow(im, sys, th) {
+    const b = sys.bars[0], d = sys.d; if (!b || b.start || b.end || b.thick || !sys.head || b.a - sys.head > 4.5 * d || sys.bars.length < 2) return false;
+    let n = 0; for (let x = Math.round(sys.head + .2 * d); x < b.a - .35 * d; x++) if (sys.st.some(s => ink(im, s, x, th, 3, 3) > .3 * d)) n++; return n < .3 * d;
   }
 
   // ── 9. 1번·2번 괄호 : 맨 윗오선 위의 긴 가로줄 + 왼쪽 끝에서 아래로 꺾인 짧은 줄
@@ -415,7 +435,7 @@ const OMR = (() => {
     const sp = spacing(im); if (!sp) return { sys: [], d: 0 };
     let sts = staves(im, sp.d, sp.th), th = sp.th;
     const sys = systems(im, sts, th), { w, h } = im;
-    for (const s of sys) { s.head = 0; s.bars = barlines(im, s, th); s.head = header(im, s, th); }
+    for (const s of sys) { s.head = 0; s.bars = barlines(im, s, th); s.head = header(im, s, th); if (hollow(im, s, th)) s.bars.shift(); }
     const hw = med(sys.filter(s => s.head).map(s => s.head - s.x0)) || 5 * sp.d; sys.forEach((s, i) => { if (!s.head || i && sys.length > 2 && s.head - s.x0 > hw * 1.3) s.head = s.x0 + hw; });
     sys.sort((p, q) => { const a = p.st[0].at(p.x0), b = q.st[0].at(q.x0); return Math.abs(a - b) < 3 * p.d ? p.x0 - q.x0 : a - b; });
     // 단마다 위아래 경계
@@ -443,5 +463,5 @@ const OMR = (() => {
     const n = v => Math.round(v * 10) / 10;
     return sys.map(s => ({ ...s, x0: Math.round(s.x0), x1: Math.round(s.x1), head: Math.round(s.head), d: n(s.d), cut: s.cut.map(c => c.map(Math.round)), st: s.st.map(q => ({ d: n(q.d), x0: Math.round(q.x0), x1: Math.round(q.x1), xs: q.xs.map(Math.round), ys: q.ys.map(n) })) }));
   }
-  return { slim, spans, BLK, _: { staves, systems, verticals, cover, barlines, header, voltas, trail, stops, mended, stem, severed }, W, STEP, binarize, skew, spacing, analyze, ink, revive, topAt, med };
+  return { slim, spans, BLK, _: { staves, systems, verticals, cover, barlines, header, voltas, trail, stops, mended, stem, severed, waves, hollow }, W, STEP, binarize, skew, spacing, analyze, ink, revive, topAt, med };
 })();
