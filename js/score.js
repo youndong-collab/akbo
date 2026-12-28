@@ -94,7 +94,9 @@ const SCORE = (() => {
     const f = M[0], tx = S[0].time && S[0].time.z > f.m.c ? S[0].time.z + S[0].d : f.m.c, w0 = f.m.z - tx; // 첫 마디는 박자표 뒤부터
     let first = 1, C = 0; for (let i = 0; i < S.length; i++) { if (i && S[i].no != null && S[i].no - C >= -3) { first = S[i].no - C; break; } C += S[i].ms.length; }
     if (first > 1 || first < 0) first = first < 0 ? 0 : S[0].no > 1 && S[0].no - 1 < first + 2 ? S[0].no : runs(S) ? first : 1; // 앞 악장에서 번호가 이어지는 곡
-    if (S.every((s, i) => !i || s.no == null)) first = M.length > 3 && w0 < .45 * full ? 0 : 1;
+    // 여린내기는 곡 전체뿐 아니라 같은 줄의 다른 마디보다도 뚜렷이 좁다(시험 악보에서 0.4배 이하, 온전한 첫 마디는 0.84배 이상). 온음표로 시작해 뒤가 빽빽한 곡을 여린내기로 잘못 보지 않게 한다
+    const row = S[0].ms.slice(1).map(q => q.z - q.c), slim = w0 < .45 * full && (row.length < 2 || w0 < .6 * med(row));
+    if (S.every((s, i) => !i || s.no == null)) first = M.length > 3 && slim ? 0 : 1;
     if (p.user.pickup != null) first = p.user.pickup > 0 ? 0 : 1;
     p.pickup = first == 0 ? p.user.pickup || Math.max(1, Math.min(n - 1, Math.round(w0 / (full || w0) * n))) : 0;
     let no = first, i = 0;

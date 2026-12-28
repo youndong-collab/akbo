@@ -189,31 +189,80 @@ const OMR = (() => {
     return best > 0;
   }
 
+  // 음자리표나 셈여림표가 마디선 위에 겹쳐 찍혀 선이 군데군데 끊긴 자리를 살핀다. 오선 k의 윗줄부터 k+1의 아랫줄까지 내려가며
+  // 선이 있는 줄, 다른 잉크에 가린 구멍, 그냥 빈 구멍을 나누어 센다(오선 줄이 지나는 높이는 세지 않는다)
+  function trail(im, sys, k, X, th) {
+    const { w, b } = im, p = sys.st[k], q = sys.st[k + 1], d = sys.d, t = p.at(X), u = q.at(X), g0 = t + 4 * p.d + th * .5 + 1.5, g1 = u - th * .5 - 1.5, end = u + 4 * q.d, R = Math.round(1.4 * d), r = { n: 0, c: 0, gn: 0, gc: 0, holes: [] }; let h = null;
+    const line = y => { for (const [s, v] of [[p, t], [q, u]]) { const j = Math.round((y - v) / s.d); if (j >= 0 && j <= 4 && Math.abs(y - v - j * s.d) <= th * .5 + 1.2) return 1; } return 0; };
+    for (let y = Math.round(t); y <= end; y++) {
+      if (line(y)) continue; const on = bar3(im, X, y), gap = y > g0 && y < g1; r.n++; if (gap) r.gn++;
+      if (on) { r.c++; if (gap) r.gc++; h = null; continue; }
+      if (!h) r.holes.push(h = { a: y, z: y, n: 0, held: 0 }); h.z = y; h.n++; for (let x = Math.max(0, X - R), e = Math.min(w - 1, X + R); x <= e; x++) if (b[y * w + x]) { h.held++; break; }
+    }
+    return Object.assign(r, { t, end, g0, g1 });
+  }
+  // 오선 바깥 끝(dir : -1 윗줄, 1 아랫줄)에서 선이 딱 멈추고 그 옆에 음표 머리가 없는가
+  function stops(im, X, y, dir, d, th) {
+    const { w, b } = im; let c = 0, n = 0, far = 0, m = 0, side = [0, 0], area = 0;
+    for (let i = Math.ceil(th * .5 + 1.5); i < .8 * d - th * .5; i++) { const Y = Math.round(y - dir * i); n++; if (bar3(im, X, Y)) c++; for (let j = Math.round(.2 * d) + 2; j < .6 * d + 2; j++) { area++; side[0] += b[Y * w + X - j]; side[1] += b[Y * w + X + j]; } }
+    for (let i = Math.round(.35 * d); i <= .95 * d; i++) { m++; if (bar3(im, X, Math.round(y + dir * i))) far++; }
+    return c >= n * .75 && far < m * .6 && Math.max(...side) < area * .3;
+  }
+  // 한쪽 오선의 선은 온전하고 나머지가 가려진 마디선. first·last : 이 두 오선이 묶음의 맨 위·맨 아래인가
+  function mended(im, sys, g, k, th, first, last) {
+    const d = sys.d, u = g.v.find(v => v.i == k), l = g.v.find(v => v.i == k + 1), clean = v => v && !v.L && !v.R; if (g.x < sys.x0 + 1.6 * d || !clean(u) && !clean(l) && !g.gap) return false;
+    if (first && u?.up || last && l?.dn) return false; let T = null, X = 0; const r = Math.max(1, Math.round(.18 * d));
+    for (let x = Math.round(g.x) - r; x <= g.x + r; x++) { const q = trail(im, sys, k, x, th); if (!T || q.c > T.c) { T = q; X = x; } }
+    if (T.c < T.n * .5 || T.gc < Math.max(.25 * T.gn, Math.min(1.1 * d, .6 * T.gn))) return false; let loose = 0, big = 0;
+    for (const h of T.holes) {
+      const len = h.z - h.a + 1, tip = h.z > T.end - 1.2 * d || h.a < T.t + 1.2 * d; if (len <= 1.3 * d && h.held < h.n * .5) { loose += len; continue; }
+      if (h.held < h.n * .5 || len > (tip ? 5.6 : 4.6) * d) return false; if (tip && len > 1.3 * d) big = T.holes.every(o => o == h || o.z - o.a < .5 * d) && h.held > h.n * .8 && (h.a < T.t + d || h.z > T.end - d) ? 1 : 0;
+    }
+    if (loose > 1.8 * d || big && T.gc < T.gn - 2.4 * d) return false;
+    // 온전하지 않은 쪽은 바깥 끝을 따로 확인한다(큰 음자리표가 끝까지 덮은 때는 볼 수 없다)
+    const top = !first || stops(im, X, T.t, -1, d, th), bot = !last || stops(im, X, T.end, 1, d, th); if (g.gap) return top && bot && T.gc > T.gn * .93;
+    // 오선 사이를 빈틈없이 지나 다른 오선의 끝에서 딱 멈추면, 이쪽 오선은 음자리표에 다 덮여 있어도 된다
+    const full = T.gc > T.gn * .97 && T.holes.every(h => h.z - h.a < .5 * d || h.held > h.n * .7);
+    return (clean(u) || top || big || full && bot) && (clean(l) || bot || big || full && top);
+  }
+
   // ── 7. 마디선 : 단에 속한 모든 오선이 같은 자리에서 "그렇다"고 할 때만 인정한다
   function barlines(im, sys, th) {
     const d = sys.d, all = []; sys.st.forEach((s, i) => s.v.forEach(v => all.push({ ...v, i }))); all.sort((p, q) => p.x - q.x);
     const grp = []; for (const v of all) { const g = grp.at(-1); if (g && v.x - g.x < .45 * d) { g.v.push(v); g.x = med(g.v.map(q => q.x)); } else grp.push({ x: v.x, v: [v] }); }
     const n = sys.st.length, whole = (g, k) => sys.gap[k].some(x => x[0] - .4 * d < g.x && x[1] + .4 * d > g.x), thru = (g, k) => whole(g, k) || severed(im, sys, g, k, th);
     const join = thru => sys.gap.map((_, k) => { const c = grp.filter(g => g.x > sys.x0 + 1.6 * d && g.v.some(v => v.i == k) && g.v.some(v => v.i == k + 1)); const t = c.filter(g => thru(g, k)); return t.length > 1 || t.length > 0 && (t.length >= c.length * .34 || t[0].x > sys.x1 - 2 * d); }); sys.link = join(whole); sys.link = join(thru);
+    // 두 오선이 모두 음자리표에 가렸어도 그 사이를 곧게 지나는 선이 있으면 후보로 올린다
+    sys.gap.forEach((G, k) => { if (sys.link[k]) for (const [a, z] of G) { const x = (a + z) / 2; if (z - a < .5 * d && !grp.some(g => Math.abs(g.x - x) < .6 * d)) grp.push({ x, gap: 1, v: [{ a, z: z + 1, w: z - a + 1, x, i: -1 }] }); } }); grp.sort((p, q) => p.x - q.x);
     const ok = grp.filter(g => {
       const has = i => g.v.find(v => v.i == i);
       if (n == 1) { const v = has(0); return v && !v.up && !v.dn && !v.L && !v.R; }
       let blocks = [], cur = [0]; for (let k = 0; k < n - 1; k++) if (sys.link[k]) cur.push(k + 1); else { blocks.push(cur); cur = [k + 1]; } blocks.push(cur);
-      let good = 0, solid = 0, linked = 0;
+      let good = 0, solid = 0, linked = 0, sure = 0, patch = 0, some = 0;
       for (const c of blocks) {
         const every = c.every(has), joined = c.slice(1).every(i => thru(g, i - 1));
-        if (c.length > 1) { linked++; if (every && joined) { solid++; good += c.length; } }
+        if (c.length > 1) {
+          linked++; const a = has(c[0]), z = has(c.at(-1)); if (every && joined) { solid++; good += c.length; }
+          // sure : 묶음의 맨 위에서 맨 아래까지 흠 없이 이어지고 양 끝에서 딱 멈춘 선 / patch : 군데군데 가렸지만 마디선인 것 / some : 흔적이라도 있는 묶음
+          if (every && c.slice(1).every(i => whole(g, i - 1)) && !a.up && !z.dn && c.some(i => !has(i).L && !has(i).R)) sure++;
+          else if (c.slice(1).every(i => has(i - 1) && has(i) && thru(g, i - 1) || mended(im, sys, g, i - 1, th, i - 1 == c[0], i == c.at(-1)))) patch++;
+          else if (c.some(has) || trail(im, sys, c[0], Math.round(g.x), th).c > 0) some++;
+        }
         else if (every) { const v = has(c[0]); if (!v.up && !v.dn) good += v.L || v.R ? .5 : 1; }
       }
       // 악기가 여럿이면 다른 악기의 마디선이 온전할 때 글자에 많이 가린 것도 믿는다
       if (linked > 1 && solid && solid < linked && g.x > sys.x0 + 1.6 * d && sys.st.every((_, i) => { const v = has(i); return v && !v.L && !v.R; })) return true;
+      // 악기 하나의 선만 확실해도 마디선이다. 악기마다 흠이 따로 있는 옛 인쇄본에서 모두 온전하기를 바라면 두 마디가 하나로 묶인다
+      if (g.x > sys.x0 + 1.6 * d && (sure || patch && sure + patch + some == linked)) return true;
       return linked ? solid == linked && good >= n * .5 : good >= n * .75;
     });
     // 겹세로줄·도돌이표처럼 붙어 있는 선은 하나로
     const bars = []; for (const g of ok) {
       const a = med(g.v.map(v => v.a)), z = med(g.v.map(v => v.z)), wd = med(g.v.map(v => v.w)), p = bars.at(-1);
-      if (p && a - p.z < 1.05 * d) { p.z = z; p.n++; p.thick = p.thick || wd > .45 * d; } else bars.push({ a, z, n: 1, thick: wd > .45 * d });
+      if (p && a - p.z < 1.05 * d && !p.v.some(v => g.v.some(q => q.i == v.i))) { p.v = p.v.concat(g.v); p.a = Math.min(p.a, a); p.z = Math.max(p.z, z); continue; } // 악기마다 조금 어긋나 찍힌 같은 마디선
+      if (p && a - p.z < 1.05 * d) { p.z = z; p.n++; p.v = g.v; p.thick = p.thick || wd > .45 * d; } else bars.push({ a, z, n: 1, thick: wd > .45 * d, v: g.v });
     }
+    bars.forEach(q => delete q.v);
     for (const q of bars) { if (q.thick || q.n > 1) { const L = dots(im, sys, q, -1, th), R = dots(im, sys, q, 1, th); if (L) q.end = 1; if (R) q.start = 1; } }
     return bars;
   }
@@ -349,5 +398,5 @@ const OMR = (() => {
     const n = v => Math.round(v * 10) / 10;
     return sys.map(s => ({ ...s, x0: Math.round(s.x0), x1: Math.round(s.x1), head: Math.round(s.head), d: n(s.d), cut: s.cut.map(c => c.map(Math.round)), st: s.st.map(q => ({ d: n(q.d), x0: Math.round(q.x0), x1: Math.round(q.x1), xs: q.xs.map(Math.round), ys: q.ys.map(n) })) }));
   }
-  return { slim, spans, BLK, _: { staves, systems, verticals, cover, barlines, header, voltas }, W, STEP, binarize, skew, spacing, analyze, ink, revive, topAt, med };
+  return { slim, spans, BLK, _: { staves, systems, verticals, cover, barlines, header, voltas, trail, stops, mended, severed }, W, STEP, binarize, skew, spacing, analyze, ink, revive, topAt, med };
 })();
