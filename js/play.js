@@ -1,11 +1,12 @@
 // 연주 화면 : 시간에 맞춰 줄을 넘기고 지금 마디를 칠한다.
 'use strict';
 const PLAY = (() => {
-  const TOP = 18, GAP = 14; let E = null, R = [], pages = null, pdf = null, tl = [], doc, p, sel, mode = 'flow', cur = -1, rest = 0, warned = false, quiet = 0, hl, groups = [], seen = null, anim = 0, live = false, gen = 0;
+  const TOP = 18, GAP = 14; let E = null, R = [], pages = null, pdf = null, tl = [], doc, p, sel, mode = 'flow', cur = -1, rest = 0, warned = false, quiet = 0, hl, groups = [], seen = null, told = false, anim = 0, live = false, gen = 0;
   const stage = $('stage'), root = $('play'), prefs = SETUP.prefs, still = matchMedia('(prefers-reduced-motion:reduce)');
 
-  async function open(pdfDoc) {
-    pdf = pdfDoc; ({ doc } = SETUP.book); p = SETUP.piece(); sel = new Set(SETUP.conf().sel); tl = SETUP.plan(); mode = prefs.mode; pages = new VIEW.Pages(pdf, doc); live = true; UI.show('play');
+  // shot(쪽) : 저장해 둔 쪽 그림을 주는 함수. pdfDoc이 없으면(저장한 PDF가 안 읽힘) 그 그림만으로 연주한다
+  async function open(pdfDoc, shot) {
+    pdf = pdfDoc; ({ doc } = SETUP.book); p = SETUP.piece(); sel = new Set(SETUP.conf().sel); tl = SETUP.plan(); mode = prefs.mode; pages = new VIEW.Pages(pdf, doc, shot); told = !pdf; live = true; UI.show('play');
     E = new Engine(tl, p.M, SETUP.mark(), { measure, beat, count, state, done, time: t => { $('prog').style.transform = `scaleX(${E.end ? t / E.end : 0})`; const s = Math.ceil(E.left(t)); if (s != time.s) { time.s = s; $('remain').textContent = UI.clock(s) + ' 남음'; } } }); E.metro = prefs.metro; E.count = prefs.count; E.loop = prefs.loop; time.s = -1;
     layout(0); speed(); controls(); E.audio(); await Promise.race([warm(0), new Promise(r => setTimeout(r, 2500))]); if (live) E.start(0); awake(); if (live && !prefs.tip) { prefs.tip = 1; SETUP.save(); UI.toast('악보를 누르면 멈춥니다. 멈춘 뒤에는 누른 마디로 옮겨 갑니다.', 5000); }
   }
@@ -37,10 +38,25 @@ const PLAY = (() => {
       groups.forEach(g => { g.el = el('div', { className: 'screen' }, ...R.slice(g.a, g.z + 1).map(r => r.el)); g.el.style.height = (mode == 'half' ? H / 2 - 1 : H) + 'px'; });
       if (mode == 'page') stage.replaceChildren(...groups.map(g => g.el)); else stage.replaceChildren(...[0, 1].map(k => { const v = el('div', { className: 'zone' }); v.style.cssText = `top:${k * 50}%;height:50%`; return v; }));
     }
-    seen = new IntersectionObserver(L => L.forEach(x => { const r = R[+x.target.dataset.r]; if (!r || g0 != gen) return; r.near = x.isIntersecting; if (r.near) paint(r); else if (r.cv) { r.cv.width = r.cv.height = 0; r.cv.remove(); r.cv = null; } }), { root: stage, rootMargin: '120% 0px' }); if (mode != 'half') R.forEach(r => seen.observe(r.el));
+    seen = new IntersectionObserver(L => L.forEach(x => { const r = R[+x.target.dataset.r]; if (!r || g0 != gen) return; r.near = x.isIntersecting; if (r.near) paint(r); else drop(r); }), { root: stage, rootMargin: '120% 0px' }); if (mode != 'half') R.forEach(r => seen.observe(r.el));
     cur = -1; measure(n, true);
   }
-  function paint(r) { if (r.cv || r.empty) return r.ready || Promise.resolve(); const cv = el('canvas'), g = gen; r.cv = cv; cv.style.cssText = `width:${r.w * r.z}px;height:${r.h * r.z}px`; r.el.prepend(cv); return r.ready = VIEW.draw(cv, r, doc, pages, Math.min(3, devicePixelRatio || 1)).catch(e => { if (g == gen && live && e.name != 'AbortError') { r.cv = null; cv.remove(); } }); }
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const clear = r => { if (r.cv) { r.cv.width = r.cv.height = 0; r.cv.remove(); r.cv = null; } }, drop = r => { r.job = r.ready = null; clear(r); };
+  const put = (r, cv) => { clear(r); r.cv = cv; cv.style.cssText = `width:${r.w * r.z}px;height:${r.h * r.z}px`; r.el.prepend(cv); };
+  // 줄 하나를 그린다. 선명한 그림이 조금만 늦어도 저장해 둔 쪽 그림을 먼저 보여 주고, 실패하면 빈 줄로 두지 않고 다시 해 본다
+  function paint(r) {
+    if (r.job || r.empty) return r.ready || Promise.resolve(); const me = r.job = {}, g = gen, on = () => live && g == gen && r.job == me, dpr = Math.min(3, devicePixelRatio || 1), n = doc.sys[r.s].p; let sharp = false;
+    const make = async q => { const cv = el('canvas'); try { await VIEW.draw(cv, r, doc, pages, dpr, q); if (!on()) throw new DOMException('지나감', 'AbortError'); if (!VIEW.inked(cv)) throw Error('빈 그림'); return cv; } catch (e) { cv.width = cv.height = 0; throw e; } };
+    (async () => { await wait(250); for (let k = 0; k < 4 && on() && !sharp; k++) try { const cv = await make(0); if (sharp) cv.width = cv.height = 0; else put(r, cv); return; } catch { pages.low.delete(n); await wait(700); } })();
+    return r.ready = (async () => {
+      for (let k = 0; on() && pdf; k++) try { const cv = await make(k ? .7 : 1); sharp = true; put(r, cv); return; } catch (e) {
+        if (!on()) return; console.warn(`${n + 1}쪽 그리기 ${k + 1}번째 실패`, e); pages.forget(n); if (k == 1 && !told) { told = true; UI.toast('선명한 그림이 늦어져 저장해 둔 그림으로 먼저 보여 드립니다.', 4000); } if (k == 4) return; await wait([600, 2500, 8000, 20000][k]);
+      }
+    })();
+  }
+  // 앱이 뒤로 갔다 오면 그려 둔 그림이 지워져 있을 수 있다 : 비어 있으면 다시 그린다
+  function check(L = R) { if (live) for (const r of L) if (r?.cv && !VIEW.inked(r.cv)) { pages.forget(doc.sys[r.s].p); drop(r); paint(r); } }
   const warm = i => Promise.all(R.slice(i, i + 3).map(paint));
   const rowOf = n => R.findIndex(r => n >= r.n0 && n <= r.n1);
 
@@ -52,9 +68,9 @@ const PLAY = (() => {
     else if (mode == 'page') { stage.scrollTop = r.g * stage.clientHeight; }
     else { // 지금 묶음은 제자리에 두고, 다른 구역에는 다음 묶음을 미리 띄운다
       const g = r.g, nx = groups[g + 1] || (E?.loop && groups.length > 1 ? groups[0] : null), z = stage.children; if (groups[g].el.parentNode !== z[g % 2]) z[g % 2].replaceChildren(groups[g].el); const o = z[1 - g % 2]; if (nx ? nx.el.parentNode !== o : i != cur && groups[g - 1]?.el.parentNode !== o) { nx ? o.replaceChildren(nx.el) : o.replaceChildren(); } z[g % 2].classList.remove('wait'); o.classList.add('wait');
-      for (let j = groups[g].a; j <= (groups[g + 2] || groups.at(-1)).z; j++) paint(R[j]); R.forEach((x, j) => { if (x.cv && (x.g < g - 1 || x.g > g + 2) && x.g) { x.cv.width = x.cv.height = 0; x.cv.remove(); x.cv = null; } });
+      for (let j = groups[g].a; j <= (groups[g + 2] || groups.at(-1)).z; j++) paint(R[j]); R.forEach((x, j) => { if (x.cv && (x.g < g - 1 || x.g > g + 2) && x.g) drop(x); });
     }
-    cur = i;
+    if (i != cur) setTimeout(() => check(R.slice(i, i + 2)), 60); cur = i;
   }
   // 한 화면씩 방식은 마지막 줄 끝나기 한 박 전에 미리 넘긴다
   function early() { if (mode != 'page' || !E.playing || E.pre > 0) return; const r = R[cur], o = tl[r.n1], g = groups[r.g]; if (R[g.z] != r || !groups[r.g + 1]) return; const b = Engine.grid(p.M[o.i].T).main; if (E.pos > o.t + o.len - b) stage.scrollTop = (r.g + 1) * stage.clientHeight; }
@@ -73,14 +89,14 @@ const PLAY = (() => {
   function speed(d = 0) { if (d) { E.mark.bpm = Math.max(20, Math.min(300, E.mark.bpm + d)); const c = SETUP.conf(); c.unit = E.mark.unit; c.bpm = E.mark.bpm; c.mode = 'mine'; SETUP.save(); hush(); } $('snow').innerHTML = UI.note(E.mark.unit) + ' ' + E.mark.bpm; time.s = -1; E.on.time(E.pos); }
   function zoom(k) { prefs.zoom = k ? Math.max(.4, Math.min(3, prefs.zoom * k)) : 1; SETUP.save(); layout(E.index()); }
   function controls() { UI.seg($('pmetro'), [[true, '켬'], [false, '끔']], () => prefs.metro, v => { E.metro = prefs.metro = v; SETUP.save(); }); UI.seg($('pmode'), UI.MODES, () => prefs.mode, v => { mode = prefs.mode = v; SETUP.save(); layout(E.index()); }); }
-  function close() { if (!live) return; live = false; E.pause(); gen++; seen?.disconnect(); clearTimeout(quiet); cancelAnimationFrame(anim); pages.close(); R.forEach(r => { if (r.cv) r.cv.width = r.cv.height = 0; }); R = []; stage.replaceChildren(); $('panel').hidden = true; $('cnt').hidden = true; root.classList.remove('on', 'quiet'); Engine.ac?.suspend?.().catch(() => { }); clearTimeout(rest); WAKE.off(); }
+  function close() { if (!live) return; live = false; E.pause(); gen++; seen?.disconnect(); clearTimeout(quiet); cancelAnimationFrame(anim); pages.close(); R.forEach(drop); R = []; stage.replaceChildren(); $('panel').hidden = true; $('cnt').hidden = true; root.classList.remove('on', 'quiet'); Engine.ac?.suspend?.().catch(() => { }); clearTimeout(rest); WAKE.off(); }
 
   function init() {
     $('toggle').onclick = toggle; $('prev').onclick = () => hop(-1); $('next').onclick = () => hop(1); $('sm').onclick = () => speed(-2); $('sp').onclick = () => speed(2); $('zm').onclick = () => zoom(1 / 1.15); $('zp').onclick = () => zoom(1.15); $('z0').onclick = () => zoom(0); $('more').onclick = () => { $('panel').hidden = !$('panel').hidden; hush(); };
     // 연주 중에는 악보 아무 데나 누르면 멈추고, 멈춰 있을 때는 누른 마디로 옮긴다
     let dn = null; stage.addEventListener('pointerdown', e => dn = { x: e.clientX, y: e.clientY }); stage.addEventListener('click', e => { if (dn && Math.hypot(e.clientX - dn.x, e.clientY - dn.y) > 12) return; if (!$('panel').hidden) return $('panel').hidden = true; if (E.playing) return E.pause(); const n = e.target.dataset?.n; if (n != null) { const y = stage.scrollTop; E.go(+n); E.on.time(E.pos); if (mode == 'flow') { cancelAnimationFrame(anim); stage.scrollTop = y; } } });
     addEventListener('keydown', e => { if (document.body.dataset.view != 'play' || $('dlg').open) return; const k = e.key; if (k == ' ') toggle(); else if (['PageDown', 'ArrowDown', 'ArrowRight'].includes(k)) hop(1); else if (['PageUp', 'ArrowUp', 'ArrowLeft'].includes(k)) hop(-1); else if (k == 'Escape') history.back(); else if (k == '+' || k == '=') speed(2); else if (k == '-') speed(-2); else return; e.preventDefault(); });
-    document.addEventListener('visibilitychange', () => { if (!live) return; if (document.hidden) E.pause(); else if (WAKE.want) awake(); });
+    document.addEventListener('visibilitychange', () => { if (!live) return; if (document.hidden) E.pause(); else { if (WAKE.want) awake(); for (const t of [50, 1200]) setTimeout(check, t); } });
     let rt; addEventListener('resize', () => { if (!live) return; clearTimeout(rt); rt = setTimeout(() => live && layout(E.index()), 180); });
   }
   return { init, open, close, get engine() { return E; }, get rows() { return R; }, get live() { return live; } };

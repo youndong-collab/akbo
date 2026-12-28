@@ -28,7 +28,7 @@ const SETUP = (() => {
   function sheets() {
     const fixing = document.body.classList.contains('fixing'), p = piece(), use = new Set((fixing ? B.doc.sys : p.sys.map(k => B.doc.sys[k])).map(s => s.p)), old = $('sheets').scrollLeft;
     $('sheets').replaceChildren(...[...use].sort((a, b) => a - b).map(n => {
-      const pg = B.doc.pages[n], svg = mk('svg', { viewBox: `0 0 ${pg.w} ${pg.h}` }), img = el('img', { src: shots[n], alt: `${n + 1}쪽`, width: pg.w, height: pg.h, loading: 'lazy' });
+      const pg = B.doc.pages[n], svg = mk('svg', { viewBox: `0 0 ${pg.w} ${pg.h}` }), img = el('img', { src: shots[n], alt: `${n + 1}쪽`, width: pg.w, height: pg.h, loading: 'lazy', onerror: () => { img.onerror = null; APP.again().then(u => img.src = u[n]).catch(() => { }); } });
       if (fixing) FIX.overlay(svg, n, mk, box); else p.M.forEach((q, i) => { const s = B.doc.sys[q.s]; if (s.p != n) return; const r = mk('rect', box(s, q.m)); r.dataset.i = i; r.append(mk('title', {}, q.no + '마디')); svg.append(r); });
       const d = el('div', { className: 'sheet' }, img); d.append(svg); d.dataset.p = n; svg.onclick = e => { if (fixing) FIX.tap(e, svg, n); else if (e.target.dataset.i) hit(+e.target.dataset.i); }; return d;
     })); $('sheets').scrollLeft = old; shade(); pageno();
@@ -87,5 +87,5 @@ const SETUP = (() => {
     const [pm, , pp] = $('pickup').children, pick = v => { const p = piece(); p.user.pickup = Math.max(.5, Math.min(p.time.num, p.pickup + v)); redo(); }; pm.onclick = () => pick(-.5); pp.onclick = () => pick(.5);
     $('fix').onclick = () => { const on = document.body.classList.toggle('fixing'); $('fix').textContent = on ? '고치기 마침' : '마디 고치기'; if (on) $('lookmsg').textContent = '고칠 마디를 누르세요. 파란 선이 찾아낸 마디선입니다.'; else redo(); sheets(); if (!on) { range(); seek(); } window.scrollTo(0, 0); };
   }
-  return { init, open, redo, sheets, plan, mark, prefs, save, piece, conf, seek, get book() { return B; }, get shots() { return shots; }, get p() { return P; }, set p(v) { P = v; } };
+  return { init, open, pictures: u => shots = u, redo, sheets, plan, mark, prefs, save, piece, conf, seek, get book() { return B; }, get shots() { return shots; }, get p() { return P; }, set p(v) { P = v; } };
 })();

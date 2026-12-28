@@ -9,7 +9,8 @@ const STORE = (() => {
     // 쪽 그림(shots)은 따로 두어, 설정만 바뀔 때 수백 쪽 그림을 다시 쓰지 않게 한다. 예전에 함께 저장한 책은 다음 저장 때 나뉜다
     book: async id => { const b = await run(['book'], 'readonly', t => t.objectStore('book').get(id)); if (b && !b.shots) b.shots = (await run(['file'], 'readonly', t => t.objectStore('file').get(id + ':shots')))?.shots; else if (b) b.joined = true; return b?.shots ? b : undefined; },
     file: async id => { const f = await run(['file'], 'readonly', t => t.objectStore('file').get(id)), b = f?.blob || f?.bytes; return b && (b instanceof Blob ? b : new Blob([b])); },
-    add: async (book, blob) => { const put = f => run(['book', 'file'], 'readwrite', t => { const { shots, ...b } = book; t.objectStore('book').put(b); t.objectStore('file').put({ id: book.id + ':shots', shots }); t.objectStore('file').put({ id: book.id, ...f }); }); try { await put({ blob }); } catch (e) { if (blob.size > 6e7) throw e; await put({ bytes: await blob.arrayBuffer() }); } },
+    // blob이 없으면(이미 저장해 둔 PDF를 다시 읽었을 때) PDF는 건드리지 않는다
+    add: async (book, blob) => { const put = f => run(['book', 'file'], 'readwrite', t => { const { shots, ...b } = book; t.objectStore('book').put(b); t.objectStore('file').put({ id: book.id + ':shots', shots }); if (f) t.objectStore('file').put({ id: book.id, ...f }); }); if (!blob) return put(); try { await put({ blob }); } catch (e) { if (blob.size > 6e7) throw e; await put({ bytes: await blob.arrayBuffer() }); } },
     save: book => run(['book', 'file'], 'readwrite', t => { const { shots, joined, ...b } = book; t.objectStore('book').put(b); if (joined) { t.objectStore('file').put({ id: book.id + ':shots', shots }); delete book.joined; } }),
     remove: id => run(['book', 'file'], 'readwrite', t => { t.objectStore('book').delete(id); t.objectStore('file').delete(id); t.objectStore('file').delete(id + ':shots'); }),
     // 같은 파일을 다시 고르면 새로 읽지 않도록 내용으로 이름을 짓는다

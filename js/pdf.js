@@ -12,9 +12,11 @@ const PDF = (() => {
 
   // src : 파일(Blob)이나 바이트. ask(다시물음) : 잠긴 PDF일 때 비밀번호를 물어보는 함수
   // 돌려주는 것의 fresh()는 PDF를 새로 열어 쌓인 메모리를 비우고, guard(일)는 파일이 끊기면 그 일을 바로 실패로 끝내며(PDF.js는 그냥 멈춰 버린다), swap(파일)은 읽을 곳을 바꾼다
+  // source : 파일 손잡이가 끊겼을 때(아이폰은 앱이 뒤로 갔다 오면 그럴 수 있다) 저장소에서 새 손잡이를 꺼내 오는 함수
   async function open(src, ask) {
-    const m = await load(); let blob = src instanceof Blob ? src : new Blob([src]), task = null, doc = null, pw, fault = null, eaten = 0, cut, dead;
-    async function piece(a, z) { for (let k = 0; ; k++) try { return new Uint8Array(await blob.slice(a, z).arrayBuffer()); } catch (e) { if (k == 2) throw e; await new Promise(r => setTimeout(r, 200)); } }
+    const m = await load(); let blob = src instanceof Blob ? src : new Blob([src]), task = null, doc = null, pw, fault = null, eaten = 0, cut, dead, source = null;
+    const within = (p, ms) => { let t; return Promise.race([p, new Promise((_, no) => t = setTimeout(() => no(new DOMException('파일이 대답하지 않습니다', 'NotReadableError')), ms))]).finally(() => clearTimeout(t)); };
+    async function piece(a, z) { for (let k = 0; ; k++) try { return new Uint8Array(await within(blob.slice(a, z).arrayBuffer(), source ? 5000 : 30000)); } catch (e) { if (k == 2) throw e; const b = source && await within(source(), 5000).catch(() => null); if (b && b.size == blob.size) blob = b; else await new Promise(r => setTimeout(r, 200)); } }
     async function begin() {
       const o = { cMapUrl: base + 'cmaps/', cMapPacked: true, standardFontDataUrl: base + 'standard_fonts/', wasmUrl: base + 'wasm/', iccUrl: base + 'iccs/', isEvalSupported: false, password: pw, ...opt }; let mine = null, gone = false; eaten = 0; fault = null; dead = new Promise((_, no) => cut = no); dead.catch(() => { }); const mycut = cut;
       if (blob.size <= SMALL) o.data = await piece(0, blob.size);
@@ -27,7 +29,7 @@ const PDF = (() => {
       try { doc = await Promise.race([mine.promise, dead]); } catch (e) { throw fault || e; }
     }
     await begin();
-    return { size: blob.size, get numPages() { return doc.numPages; }, getPage: n => doc.getPage(n), destroy: () => task.destroy(), fresh: async () => { await task.destroy().catch(() => { }); await begin(); }, guard: p => Promise.race([p, dead]), swap: b => { blob = b; }, get fault() { return fault; }, get eaten() { return eaten; } };
+    return { size: blob.size, get numPages() { return doc.numPages; }, getPage: n => doc.getPage(n), destroy: () => task.destroy(), fresh: async () => { await within(task.destroy(), 3000).catch(() => { }); await begin(); }, guard: p => Promise.race([p, dead]), swap: b => { blob = b; }, set source(f) { source = f; }, get fault() { return fault; }, get eaten() { return eaten; } };
   }
 
   // 이미 그린 그림을 angle만큼 돌려 다른 그림판에 옮긴다. 큰 스캔을 두 번 풀지 않으려는 것이다
