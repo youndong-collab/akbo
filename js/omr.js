@@ -226,6 +226,44 @@ const OMR = (() => {
     return (clean(u) || top || big || full && bot) && (clean(l) || bot || big || full && top);
   }
 
+  // 두 손에 걸친 긴 음표 기둥인가(라벨의 파반느에서 마디선으로 잘못 보았다). 기둥은 음표 머리에서 끝난다 : 아래 끝이면 머리가 왼쪽에, 위 끝이면 오른쪽에 붙는다.
+  // 머리는 선 옆에 붙은 한 칸 크기의 둥근 잉크이고, 바깥쪽과 선 건너편은 비어 있다. 음자리표나 글자는 더 크거나 선 양쪽에 걸친다
+  // e : -1 왼쪽, 1 오른쪽. 높이 y0~y1 안에 머리의 가운데가 있는가
+  function head(im, sys, k, X, th, e, y0, y1) {
+    const { w, h, b } = im, d = sys.d, V = [sys.st[k].at(X), sys.st[k + 1].at(X)], line = y => V.some(v => { const j = Math.round((y - v) / d); return j >= 0 && j <= 4 && Math.abs(y - v - j * d) <= th * .5 + 1; });
+    const fill = (c, e, a, z, r) => { let n = 0, m = 0; for (let y = Math.round(c - r); y <= c + r; y++) { if (y < 0 || y >= h || line(y)) continue; for (let i = Math.round(a); i <= z; i++) { const x = X + e * i; if (x > 0 && x < w) { n++; m += b[y * w + x]; } } } return n ? m / n : 0; };
+    for (let c = Math.ceil(y0); c <= y1; c++) {
+      // 한 칸 높이 안에서 세로줄마다 잉크가 있는가 : 속이 찬 머리와 빈 머리 모두 폭 한 칸 남짓을 빠짐없이 채운다
+      let col = 0, n = 0, ink = 0, m = 0; for (let i = Math.round(.2 * d) + 1; i <= 1.05 * d; i++) { let on = 0; n++; for (let y = Math.round(c - .42 * d); y <= c + .42 * d; y++) { if (y < 0 || y >= h || line(y)) continue; m++; if (b[y * w + X + e * i]) { on++; ink++; } } if (on > 1) col++; }
+      if (col >= n * .9 && ink >= m * .42 && fill(c, e, 1.5 * d, 1.85 * d, .3 * d) <= .34 && fill(c, -e, .28 * d + 1, .85 * d, .3 * d) <= .34) return true;
+    }
+    return false;
+  }
+  // 오선 k와 k+1 사이를 지나는 선의 평균 굵기
+  function girth(im, sys, x, k, th) {
+    const { w, b } = im, d = sys.d, y0 = Math.round(sys.st[k].at(x) + 4 * d + th + 1), y1 = Math.round(sys.st[k + 1].at(x) - th - 1), L = [], X0 = Math.round(x);
+    for (let y = y0; y <= y1; y++) { let X = -1; for (const o of [0, 1, -1, 2, -2]) if (b[y * w + X0 + o]) { X = X0 + o; break; } if (X < 0) continue; let a = X, z = X; while (z - a < d && b[y * w + a - 1]) a--; while (z - a < d && b[y * w + z + 1]) z++; if (z - a + 1 < .5 * d) L.push(z - a + 1); }
+    return L.length > d ? L.reduce((p, q) => p + q, 0) / L.length : 0;
+  }
+  function stem(im, sys, g, k, th) {
+    const d = sys.d, r = Math.max(1, Math.round(.18 * d)); let T = null, X = 0; for (let x = Math.round(g.x) - r; x <= g.x + r; x++) { const q = trail(im, sys, k, x, th); if (!T || q.c > T.c) { T = q; X = x; } }
+    // 오선 사이에서 위아래로 따라가 선이 끝나는 자리를 찾는다
+    const inner = y => Math.min(Math.abs(y - T.end + 4 * d), Math.abs(y - T.t - 4 * d)) < .3 * d; // 두 오선이 마주 보는 안쪽 끝 줄
+    const walk = (y, dir) => { let last = y, miss = 0; for (; y > 0 && y < im.h - 1 && y > T.t - 4 * d && y < T.end + 4 * d; y += dir) { if (bar3(im, X, y)) { last = y; miss = 0; } else if (++miss > Math.max(2, .15 * d)) break; } return last; };
+    const mid = Math.round((T.g0 + T.g1) / 2), a = walk(mid, -1), z = walk(mid, 1), at = (e, y) => { const r = (inner(y) ? .15 : .3) * d; return head(im, sys, k, X, th, e, y - r, y + r); }; // 오선의 안쪽 끝 줄에서 멈춘 선은 음자리표에 가려진 것일 때가 많아 더 엄격하게 본다
+    // 끝난 자리 너머에서 선이 다시 이어지면 글자에 끊긴 마디선이다
+    const more = (y0, y1) => { let run = 0, best = 0; for (let y = Math.round(y0); y <= y1; y++) { if (bar3(im, X, y)) { if (++run > best) best = run; } else run = 0; } return best > 1.3 * d; };
+    const
+      // 오선의 안쪽 끝 줄에서 멈췄고 그 너머로도 잉크가 이어지면 음표 머리가 아니라 선을 덮은 음자리표다
+      veil = (y, dir) => { if (!inner(y)) return false; let c = 0, n = 0; for (let i = .75 * d; i < 2.6 * d; i++) { const Y = Math.round(y + dir * i), s = dir > 0 ? T.end - 4 * d : T.t; if (Math.abs((Y - s) - Math.round((Y - s) / d) * d) < th * .5 + 1.2) continue; n++; for (let x = Math.round(X - 1.3 * d); x < X + .8 * d; x++) if (im.b[Y * im.w + x]) { c++; break; } } return c > n * .4; },
+      low = at(-1, z) && !veil(z, 1) && !more(z + .3 * d, T.end), high = at(1, a) && !veil(a, -1) && !more(T.t, a - .3 * d);
+    // 마디선은 오선 밖으로 나가지 않는다 : 바깥으로 길게 뻗은 가는 선이면 기둥이다
+    const out = (y0, y1) => { if (y1 - y0 < 1.1 * d) return false; let c = 0, n = 0; for (let y = Math.round(y0); y <= y1; y++) for (const e of [-1, 1]) for (let i = Math.round(.25 * d) + 1; i < .7 * d; i++) { n++; c += im.b[y * im.w + X + e * i]; } return c < n * .2; };
+    // 위 끝 줄에서 아래 끝 줄까지 온전한 선은 마디 끝 음표가 바짝 붙어 있어도 마디선이다
+    const full = Math.abs(a - T.t) < .4 * d && Math.abs(z - T.end) < .4 * d, over = out(a, T.t - th) || out(T.end + th, z);
+    return { X, a, z, T, low, high, over, yes: over || (low || high) && !full && z - a > .6 * (T.end - T.t), doubt: !over && full && (low || high) };
+  }
+
   // ── 7. 마디선 : 단에 속한 모든 오선이 같은 자리에서 "그렇다"고 할 때만 인정한다
   function barlines(im, sys, th) {
     const d = sys.d, all = []; sys.st.forEach((s, i) => s.v.forEach(v => all.push({ ...v, i }))); all.sort((p, q) => p.x - q.x);
@@ -234,28 +272,35 @@ const OMR = (() => {
     const join = thru => sys.gap.map((_, k) => { const c = grp.filter(g => g.x > sys.x0 + 1.6 * d && g.v.some(v => v.i == k) && g.v.some(v => v.i == k + 1)); const t = c.filter(g => thru(g, k)); return t.length > 1 || t.length > 0 && (t.length >= c.length * .34 || t[0].x > sys.x1 - 2 * d); }); sys.link = join(whole); sys.link = join(thru);
     // 두 오선이 모두 음자리표에 가렸어도 그 사이를 곧게 지나는 선이 있으면 후보로 올린다
     sys.gap.forEach((G, k) => { if (sys.link[k]) for (const [a, z] of G) { const x = (a + z) / 2; if (z - a < .5 * d && !grp.some(g => Math.abs(g.x - x) < .6 * d)) grp.push({ x, gap: 1, v: [{ a, z: z + 1, w: z - a + 1, x, i: -1 }] }); } }); grp.sort((p, q) => p.x - q.x);
-    const ok = grp.filter(g => {
+    let ok = grp.filter(g => {
       const has = i => g.v.find(v => v.i == i);
       if (n == 1) { const v = has(0); return v && !v.up && !v.dn && !v.L && !v.R; }
       let blocks = [], cur = [0]; for (let k = 0; k < n - 1; k++) if (sys.link[k]) cur.push(k + 1); else { blocks.push(cur); cur = [k + 1]; } blocks.push(cur);
-      let good = 0, solid = 0, linked = 0, sure = 0, patch = 0, some = 0;
+      let good = 0, solid = 0, linked = 0, sure = 0, patch = 0, some = 0, doubt = 0;
       for (const c of blocks) {
         const every = c.every(has), joined = c.slice(1).every(i => thru(g, i - 1));
         if (c.length > 1) {
-          linked++; const a = has(c[0]), z = has(c.at(-1)); if (every && joined) { solid++; good += c.length; }
+          linked++; const a = has(c[0]), z = has(c.at(-1)), pure = every && c.slice(1).every(i => whole(g, i - 1)) && !a.up && !z.dn && c.some(i => !has(i).L && !has(i).R), part = !pure && c.slice(1).every(i => has(i - 1) && has(i) && thru(g, i - 1) || mended(im, sys, g, i - 1, th, i - 1 == c[0], i == c.at(-1)));
+          if (pure || part || every && joined) { const S = c.slice(1).map(i => stem(im, sys, g, i - 1, th)); if (S.some(q => q.yes)) continue; if (S.some(q => q.doubt)) doubt++; }
+          if (every && joined) { solid++; good += c.length; }
           // sure : 묶음의 맨 위에서 맨 아래까지 흠 없이 이어지고 양 끝에서 딱 멈춘 선 / patch : 군데군데 가렸지만 마디선인 것 / some : 흔적이라도 있는 묶음
-          if (every && c.slice(1).every(i => whole(g, i - 1)) && !a.up && !z.dn && c.some(i => !has(i).L && !has(i).R)) sure++;
-          else if (c.slice(1).every(i => has(i - 1) && has(i) && thru(g, i - 1) || mended(im, sys, g, i - 1, th, i - 1 == c[0], i == c.at(-1)))) patch++;
+          if (pure) sure++; else if (part) patch++;
           else if (c.some(has) || trail(im, sys, c[0], Math.round(g.x), th).c > 0) some++;
         }
         else if (every) { const v = has(c[0]); if (!v.up && !v.dn) good += v.L || v.R ? .5 : 1; }
       }
+      g.doubt = linked > 0 && doubt == linked;
       // 악기가 여럿이면 다른 악기의 마디선이 온전할 때 글자에 많이 가린 것도 믿는다
       if (linked > 1 && solid && solid < linked && g.x > sys.x0 + 1.6 * d && sys.st.every((_, i) => { const v = has(i); return v && !v.L && !v.R; })) return true;
       // 악기 하나의 선만 확실해도 마디선이다. 악기마다 흠이 따로 있는 옛 인쇄본에서 모두 온전하기를 바라면 두 마디가 하나로 묶인다
       if (g.x > sys.x0 + 1.6 * d && (sure || patch && sure + patch + some == linked)) return true;
       return linked ? solid == linked && good >= n * .5 : good >= n * .75;
     });
+    // 양 끝까지 온전하지만 끝에 음표 머리가 붙은 선 : 확실한 마디선 바로 옆이거나 같은 단의 마디선보다 뚜렷이 가늘면 기둥이다
+    if (ok.some(g => g.doubt)) {
+      const firm = ok.filter(g => !g.doubt), k = sys.link.indexOf(true), G = firm.map(g => girth(im, sys, g.x, k, th)).filter(v => v), m = med(G);
+      ok = ok.filter(g => { if (!g.doubt) return true; if (firm.some(q => Math.abs(q.x - g.x) > 1.2 * d && Math.abs(q.x - g.x) < 4.5 * d)) return false; const v = girth(im, sys, g.x, k, th); return !(G.length > 1 && v && v < m * .75 && m - v > .6); });
+    }
     // 겹세로줄·도돌이표처럼 붙어 있는 선은 하나로
     const bars = []; for (const g of ok) {
       const a = med(g.v.map(v => v.a)), z = med(g.v.map(v => v.z)), wd = med(g.v.map(v => v.w)), p = bars.at(-1);
@@ -398,5 +443,5 @@ const OMR = (() => {
     const n = v => Math.round(v * 10) / 10;
     return sys.map(s => ({ ...s, x0: Math.round(s.x0), x1: Math.round(s.x1), head: Math.round(s.head), d: n(s.d), cut: s.cut.map(c => c.map(Math.round)), st: s.st.map(q => ({ d: n(q.d), x0: Math.round(q.x0), x1: Math.round(q.x1), xs: q.xs.map(Math.round), ys: q.ys.map(n) })) }));
   }
-  return { slim, spans, BLK, _: { staves, systems, verticals, cover, barlines, header, voltas, trail, stops, mended, severed }, W, STEP, binarize, skew, spacing, analyze, ink, revive, topAt, med };
+  return { slim, spans, BLK, _: { staves, systems, verticals, cover, barlines, header, voltas, trail, stops, mended, stem, severed }, W, STEP, binarize, skew, spacing, analyze, ink, revive, topAt, med };
 })();
